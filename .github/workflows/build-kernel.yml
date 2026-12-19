@@ -9,9 +9,9 @@ on:
         default: legacy
         type: string
       defconfig:
-        description: Kernel defconfig
+        description: Kernel defconfig (use stock.config for exact CPH2269_11_A.05 config)
         required: true
-        default: oppo6765_20375_defconfig
+        default: stock.config
         type: string
 
 permissions:
@@ -158,12 +158,21 @@ jobs:
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           cd kernel
-          make O=out ARCH=arm64 CC=clang \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            "$DEFCONFIG"
-          # Ensure KernelSU-Next and required flags are enabled.
+          if [ -f "$GITHUB_WORKSPACE/$DEFCONFIG" ]; then
+            echo "Using exact stock config: $GITHUB_WORKSPACE/$DEFCONFIG"
+            mkdir -p out
+            cp "$GITHUB_WORKSPACE/$DEFCONFIG" out/.config
+          else
+            echo "Using tree defconfig: $DEFCONFIG"
+            make O=out ARCH=arm64 CC=clang \
+              CLANG_TRIPLE=aarch64-linux-gnu- \
+              CROSS_COMPILE=aarch64-linux-gnu- \
+              CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+              "$DEFCONFIG"
+          fi
+          # Ensure KernelSU-Next is enabled and disable forced module signature
+          # verification so stock vendor .ko modules (wmt_drv, wlan_drv_gen4m, etc.)
+          # can load despite a different build-time signing key.
           ./scripts/config --file out/.config \
             -e CONFIG_KSU \
             -e CONFIG_KPROBES \
@@ -172,7 +181,8 @@ jobs:
             -e CONFIG_OVERLAY_FS \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
-            -d CONFIG_KSU_DEBUG
+            -d CONFIG_KSU_DEBUG \
+            -d CONFIG_MODULE_SIG_FORCE
           make O=out ARCH=arm64 CC=clang \
             TARGET_PRODUCT=oppo6765 \
             MTK_PLATFORM=mt6765 \
@@ -180,7 +190,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             olddefconfig
-          grep -E 'CONFIG_KSU|CONFIG_KPROBES|CONFIG_KALLSYMS|CONFIG_OVERLAY_FS' out/.config
+          grep -E 'CONFIG_KSU|CONFIG_KPROBES|CONFIG_KALLSYMS|CONFIG_OVERLAY_FS|CONFIG_MODULE_SIG|CONFIG_MODVERSIONS|CONFIG_MTK_GPU|CONFIG_LOCALVERSION' out/.config
 
       - name: Cache ccache
         uses: actions/cache@v4
@@ -213,6 +223,7 @@ jobs:
             Image.gz
           ls -lh out/arch/arm64/boot/Image.gz
           sha256sum out/arch/arm64/boot/Image.gz | tee out/arch/arm64/boot/Image.gz.sha256
+          cp out/.config out/kernel_config.txt
 
       - name: Upload kernel artifact
         uses: actions/upload-artifact@v4
@@ -221,5 +232,5 @@ jobs:
           path: |
             kernel/out/arch/arm64/boot/Image.gz
             kernel/out/arch/arm64/boot/Image.gz.sha256
-            kernel/out/.config
+            kernel/out/kernel_config.txt
           if-no-files-found: error
