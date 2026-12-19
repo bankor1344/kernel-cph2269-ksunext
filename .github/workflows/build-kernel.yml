@@ -60,9 +60,19 @@ jobs:
           ln -sfn "$PWD/modules/source/vendor" "$PWD/vendor"
           mkdir -p "$PWD/android"
           ln -sfn "$PWD/modules/source/vendor" "$PWD/android/vendor"
-          echo "=== Checking broken symlinks in kernel/ (if any) ==="
+          # Fix the 2 symlinks with an off-by-one ../ depth in Oppo's tree
+          ln -sfn "$PWD/modules/source/vendor/oplus/kernel/oplus_performance/gloom/resmap_account.h" "$PWD/kernel/fs/proc/resmap_account.h"
+          ln -sfn "$PWD/modules/source/vendor/oplus/kernel/oplus_performance/vm_anti_fragment/vm_anti_fragment.c" "$PWD/kernel/mm/vm_anti_fragment1.c"
+          # Oppo omitted proprietary exfat/osdcardfs dirs from modules repo; stub Kconfig/Makefile if missing
+          for d in exfat osdcardfs; do
+            if [ -L "$PWD/kernel/fs/$d" ] && [ ! -e "$PWD/kernel/fs/$d" ]; then
+              rm -f "$PWD/kernel/fs/$d"
+              mkdir -p "$PWD/kernel/fs/$d"
+              touch "$PWD/kernel/fs/$d/Kconfig" "$PWD/kernel/fs/$d/Makefile"
+            fi
+          done
+          echo "=== Remaining broken symlinks in kernel/ (if any) ==="
           find kernel -xtype l -maxdepth 4 -ls || true
-          ls -la "$PWD/kernel/block/foreground_io_opt/Kconfig" "$PWD/kernel/fs/exfat/Kconfig" || true
           cd kernel
           head -n 6 Makefile
 
