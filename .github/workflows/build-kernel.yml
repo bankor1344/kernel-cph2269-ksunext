@@ -54,6 +54,11 @@ jobs:
         run: |
           git clone --depth=1 -b oppo/mt6765_r_11.1.4_a16 \
             https://github.com/oppo-source/android_kernel_oppo_mt6765.git kernel
+          git clone --depth=1 -b oppo/mt6765_r_11.1.4_a16 \
+            https://github.com/oppo-source/android_kernel_modules_oppo_mt6765.git modules
+          # Resolve relative symlinks like ../../vendor/oplus/kernel/...
+          ln -sfn "$PWD/modules/source/vendor" "$PWD/vendor"
+          ls -la "$PWD/kernel/block/foreground_io_opt/Kconfig"
           cd kernel
           head -n 6 Makefile
 
