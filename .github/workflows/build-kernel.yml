@@ -173,6 +173,8 @@ jobs:
           # Ensure KernelSU-Next is enabled and disable forced module signature
           # verification so stock vendor .ko modules (wmt_drv, wlan_drv_gen4m, etc.)
           # can load despite a different build-time signing key.
+          # CONFIG_CHARGER_SGM41512 is required by oplus_battery_mtk6765R.c
+          # (referenced unconditionally as oplus_chg_sgm41512_ops).
           ./scripts/config --file out/.config \
             -e CONFIG_KSU \
             -e CONFIG_KPROBES \
@@ -181,6 +183,7 @@ jobs:
             -e CONFIG_OVERLAY_FS \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
+            -e CONFIG_CHARGER_SGM41512 \
             -d CONFIG_KSU_DEBUG \
             -d CONFIG_MODULE_SIG_FORCE
           make O=out ARCH=arm64 CC=clang \
