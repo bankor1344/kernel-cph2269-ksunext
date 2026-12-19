@@ -13,6 +13,16 @@ on:
         required: true
         default: stock.config
         type: string
+      enable_ksu:
+        description: Integrate KernelSU-Next (set false for pure-stock A/B isolation build)
+        required: true
+        default: true
+        type: boolean
+      artifact_name:
+        description: Output artifact zip name
+        required: true
+        default: kernel-cph2269-ksunext-Image.gz
+        type: string
 
 permissions:
   contents: read
@@ -81,6 +91,7 @@ jobs:
           head -n 6 Makefile
 
       - name: Integrate KernelSU-Next (legacy 4.19)
+        if: ${{ inputs.enable_ksu }}
         run: |
           cd kernel
           curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${{ inputs.ksu_ref }}/kernel/setup.sh" \
@@ -88,7 +99,6 @@ jobs:
           # Oppo A16 4.19.127 lacks backported strscpy_pad(); use KSU-Next's strscpy+memset fallback.
           sed -i 's/KERNEL_VERSION(4, 14, 222)/KERNEL_VERSION(5, 2, 0)/g' drivers/kernelsu/compat/kernel_compat.h
           # Backport path_umount() to fs/namespace.c (required by KSU-Next on 4.19)
-          # and guard the 3 missing Oppo vendor symbols flagged by ld.lld vmlinux.
           python3 - <<'PYEOF'
           from pathlib import Path
           ns = Path('fs/namespace.c')
@@ -130,7 +140,17 @@ jobs:
               assert 'int ksys_umount(' in txt, 'ksys_umount not found in fs/namespace.c'
               ns.write_text(txt.replace('int ksys_umount(', patch, 1))
               print('Patched path_umount() into fs/namespace.c')
+          PYEOF
+          ls -la drivers/kernelsu
+          grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
 
+      - name: Apply Oppo A16 tree compatibility patches
+        run: |
+          cd kernel
+          # Guard the 3 missing Oppo vendor symbols flagged by ld.lld vmlinux
+          # and allow stock vendor .ko modules to load despite minor CRC differences.
+          python3 - <<'PYEOF'
+          from pathlib import Path
           fork_c = Path('kernel/fork.c')
           ftxt = fork_c.read_text()
           if 'update_user_tasklist(p);' in ftxt:
@@ -160,8 +180,6 @@ jobs:
           mod_c.write_text(mtxt.replace(old_bv, new_bv, 1))
           print('Patched check_version() bad_version -> return 1 in kernel/module.c')
           PYEOF
-          ls -la drivers/kernelsu
-          grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
 
       - name: Configure kernel
         env:
@@ -181,22 +199,28 @@ jobs:
               CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
               "$DEFCONFIG"
           fi
-          # Ensure KernelSU-Next is enabled and disable forced module signature
-          # verification so stock vendor .ko modules (wmt_drv, wlan_drv_gen4m, etc.)
+          # Disable forced module signature verification so stock vendor .ko modules
           # can load despite a different build-time signing key.
           # CONFIG_CHARGER_SGM41512 is required by oplus_battery_mtk6765R.c
           # (referenced unconditionally as oplus_chg_sgm41512_ops).
           ./scripts/config --file out/.config \
-            -e CONFIG_KSU \
-            -e CONFIG_KPROBES \
-            -e CONFIG_HAVE_KPROBES \
-            -e CONFIG_KPROBE_EVENTS \
-            -e CONFIG_OVERLAY_FS \
-            -e CONFIG_KALLSYMS \
-            -e CONFIG_KALLSYMS_ALL \
             -e CONFIG_CHARGER_SGM41512 \
-            -d CONFIG_KSU_DEBUG \
             -d CONFIG_MODULE_SIG_FORCE
+          if [ "${{ inputs.enable_ksu }}" = "true" ]; then
+            ./scripts/config --file out/.config \
+              -e CONFIG_KSU \
+              -e CONFIG_KPROBES \
+              -e CONFIG_HAVE_KPROBES \
+              -e CONFIG_KPROBE_EVENTS \
+              -e CONFIG_OVERLAY_FS \
+              -e CONFIG_KALLSYMS \
+              -e CONFIG_KALLSYMS_ALL \
+              -d CONFIG_KSU_DEBUG
+          else
+            ./scripts/config --file out/.config \
+              -d CONFIG_KSU \
+              -d CONFIG_KALLSYMS_ALL
+          fi
           make O=out ARCH=arm64 CC=clang \
             TARGET_PRODUCT=oppo6765 \
             MTK_PLATFORM=mt6765 \
@@ -242,7 +266,7 @@ jobs:
       - name: Upload kernel artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-cph2269-ksunext-Image.gz
+          name: ${{ inputs.artifact_name }}
           path: |
             kernel/out/arch/arm64/boot/Image.gz
             kernel/out/arch/arm64/boot/Image.gz.sha256
