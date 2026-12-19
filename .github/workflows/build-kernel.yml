@@ -81,6 +81,8 @@ jobs:
           cd kernel
           curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${{ inputs.ksu_ref }}/kernel/setup.sh" \
             | bash -s "${{ inputs.ksu_ref }}"
+          # Oppo A16 4.19.127 lacks backported strscpy_pad(); use KSU-Next's strscpy+memset fallback.
+          sed -i 's/KERNEL_VERSION(4, 14, 222)/KERNEL_VERSION(5, 2, 0)/g' drivers/kernelsu/compat/kernel_compat.h
           ls -la drivers/kernelsu
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
 
