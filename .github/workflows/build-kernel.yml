@@ -148,6 +148,17 @@ jobs:
           if 'oppo_init_sensor_state(mSensorState);' in stxt:
               scp_c.write_text(stxt.replace('oppo_init_sensor_state(mSensorState);', '/* oppo_init_sensor_state(mSensorState); */'))
               print('Stubbed oppo_init_sensor_state in SCP_nanoHub.c')
+
+          # Allow stock vendor .ko modules (wmt_drv, wlan_drv_gen4m, fpsgo, etc.)
+          # to load despite minor symbol CRC differences while keeping
+          # CONFIG_MODVERSIONS=y so vermagic still matches exactly.
+          mod_c = Path('kernel/module.c')
+          mtxt = mod_c.read_text()
+          old_bv = 'bad_version:\n\tpr_warn("%s: disagrees about version of symbol %s\\n",\n\t       info->name, symname);\n\treturn 0;'
+          new_bv = 'bad_version:\n\tpr_warn("%s: ignoring version mismatch for symbol %s\\n",\n\t       info->name, symname);\n\treturn 1;'
+          assert old_bv in mtxt, 'bad_version block not found in kernel/module.c'
+          mod_c.write_text(mtxt.replace(old_bv, new_bv, 1))
+          print('Patched check_version() bad_version -> return 1 in kernel/module.c')
           PYEOF
           ls -la drivers/kernelsu
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
