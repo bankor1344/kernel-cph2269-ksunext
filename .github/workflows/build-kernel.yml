@@ -104,9 +104,10 @@ jobs:
             -e CONFIG_OVERLAY_FS \
             -e CONFIG_KALLSYMS \
             -e CONFIG_KALLSYMS_ALL \
-            -d CONFIG_OPPO_SECURE_COMMON \
             -d CONFIG_KSU_DEBUG
           make O=out ARCH=arm64 CC=clang \
+            TARGET_PRODUCT=oppo6765 \
+            MTK_PLATFORM=mt6765 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
@@ -118,6 +119,8 @@ jobs:
           export PATH="$HOME/clang/bin:$PATH"
           cd kernel
           make -j"$(nproc --all)" O=out ARCH=arm64 \
+            TARGET_PRODUCT=oppo6765 \
+            MTK_PLATFORM=mt6765 \
             CC=clang \
             LD=ld.lld \
             NM=llvm-nm \
