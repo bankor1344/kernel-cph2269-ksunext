@@ -60,6 +60,10 @@ jobs:
           ln -sfn "$PWD/modules/source/vendor" "$PWD/vendor"
           mkdir -p "$PWD/android"
           ln -sfn "$PWD/modules/source/vendor" "$PWD/android/vendor"
+          # Resolve relative includes like ../../../../../kernel-4.19/... from modules/source/vendor/oplus/...
+          ln -sfn "$PWD/kernel" "$PWD/kernel-4.19"
+          ln -sfn "$PWD/kernel" "$PWD/modules/source/kernel-4.19"
+          ln -sfn "$PWD/kernel" "$PWD/android/kernel-4.19"
           # Fix the 2 symlinks with an off-by-one ../ depth in Oppo's tree
           ln -sfn "$PWD/modules/source/vendor/oplus/kernel/oplus_performance/gloom/resmap_account.h" "$PWD/kernel/fs/proc/resmap_account.h"
           ln -sfn "$PWD/modules/source/vendor/oplus/kernel/oplus_performance/vm_anti_fragment/vm_anti_fragment.c" "$PWD/kernel/mm/vm_anti_fragment1.c"
@@ -116,14 +120,26 @@ jobs:
             olddefconfig
           grep -E 'CONFIG_KSU|CONFIG_KPROBES|CONFIG_KALLSYMS|CONFIG_OVERLAY_FS' out/.config
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: cph2269-kernel-ccache-${{ github.sha }}
+          restore-keys: |
+            cph2269-kernel-ccache-
+
       - name: Build Image.gz
+        env:
+          USE_CCACHE: '1'
+          CCACHE_DIR: /home/runner/.cache/ccache
         run: |
           export PATH="$HOME/clang/bin:$PATH"
+          ccache -M 5G || true
           cd kernel
           make -j"$(nproc --all)" O=out ARCH=arm64 \
             TARGET_PRODUCT=oppo6765 \
             MTK_PLATFORM=mt6765 \
-            CC=clang \
+            CC="ccache clang" \
             LD=ld.lld \
             NM=llvm-nm \
             OBJCOPY=llvm-objcopy \
