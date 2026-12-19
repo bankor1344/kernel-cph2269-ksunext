@@ -1,0 +1,122 @@
+name: Build CPH2269 Kernel (KSU-Next)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_ref:
+        description: KernelSU-Next branch/tag (use legacy for 4.19 non-GKI)
+        required: true
+        default: legacy
+        type: string
+      defconfig:
+        description: Kernel defconfig
+        required: true
+        default: oppo6765_20375_defconfig
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            git libelf-dev libssl-dev lz4 python3 rsync unzip xz-utils zstd
+
+      - name: Setup Android Clang r383902 (LLVM 11.0.1)
+        run: |
+          mkdir -p "$HOME/clang"
+          curl -sSL --retry 3 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-release/clang-r383902.tar.gz" \
+            -o /tmp/clang.tar.gz
+          tar -xzf /tmp/clang.tar.gz -C "$HOME/clang"
+          rm -f /tmp/clang.tar.gz
+          "$HOME/clang/bin/clang" --version
+
+      - name: Clone Oppo A16 kernel source (oppo/mt6765_r_11.1.4_a16)
+        run: |
+          git clone --depth=1 -b oppo/mt6765_r_11.1.4_a16 \
+            https://github.com/oppo-source/android_kernel_oppo_mt6765.git kernel
+          cd kernel
+          head -n 6 Makefile
+
+      - name: Integrate KernelSU-Next (legacy 4.19)
+        run: |
+          cd kernel
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${{ inputs.ksu_ref }}/kernel/setup.sh" \
+            | bash -s "${{ inputs.ksu_ref }}"
+          ls -la drivers/kernelsu
+          grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
+
+      - name: Configure kernel
+        env:
+          DEFCONFIG: ${{ inputs.defconfig }}
+        run: |
+          export PATH="$HOME/clang/bin:$PATH"
+          cd kernel
+          make O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            "$DEFCONFIG"
+          # Ensure KernelSU-Next and required flags are enabled.
+          ./scripts/config --file out/.config \
+            -e CONFIG_KSU \
+            -e CONFIG_KPROBES \
+            -e CONFIG_HAVE_KPROBES \
+            -e CONFIG_KPROBE_EVENTS \
+            -e CONFIG_OVERLAY_FS \
+            -e CONFIG_KALLSYMS \
+            -e CONFIG_KALLSYMS_ALL \
+            -d CONFIG_KSU_DEBUG
+          make O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            olddefconfig
+          grep -E 'CONFIG_KSU|CONFIG_KPROBES|CONFIG_KALLSYMS|CONFIG_OVERLAY_FS' out/.config
+
+      - name: Build Image.gz
+        run: |
+          export PATH="$HOME/clang/bin:$PATH"
+          cd kernel
+          make -j"$(nproc --all)" O=out ARCH=arm64 \
+            CC=clang \
+            LD=ld.lld \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image.gz
+          ls -lh out/arch/arm64/boot/Image.gz
+          sha256sum out/arch/arm64/boot/Image.gz | tee out/arch/arm64/boot/Image.gz.sha256
+
+      - name: Upload kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-cph2269-ksunext-Image.gz
+          path: |
+            kernel/out/arch/arm64/boot/Image.gz
+            kernel/out/arch/arm64/boot/Image.gz.sha256
+            kernel/out/.config
+          if-no-files-found: error
