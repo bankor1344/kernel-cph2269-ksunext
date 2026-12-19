@@ -56,9 +56,13 @@ jobs:
             https://github.com/oppo-source/android_kernel_oppo_mt6765.git kernel
           git clone --depth=1 -b oppo/mt6765_r_11.1.4_a16 \
             https://github.com/oppo-source/android_kernel_modules_oppo_mt6765.git modules
-          # Resolve relative symlinks like ../../vendor/oplus/kernel/...
+          # Resolve relative symlinks like ../../vendor/oplus/... and ../../android/vendor/oplus/...
           ln -sfn "$PWD/modules/source/vendor" "$PWD/vendor"
-          ls -la "$PWD/kernel/block/foreground_io_opt/Kconfig"
+          mkdir -p "$PWD/android"
+          ln -sfn "$PWD/modules/source/vendor" "$PWD/android/vendor"
+          echo "=== Checking broken symlinks in kernel/ (if any) ==="
+          find kernel -xtype l -maxdepth 4 -ls || true
+          ls -la "$PWD/kernel/block/foreground_io_opt/Kconfig" "$PWD/kernel/fs/exfat/Kconfig" || true
           cd kernel
           head -n 6 Makefile
 
