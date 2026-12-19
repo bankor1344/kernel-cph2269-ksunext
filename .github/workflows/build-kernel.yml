@@ -87,6 +87,68 @@ jobs:
             | bash -s "${{ inputs.ksu_ref }}"
           # Oppo A16 4.19.127 lacks backported strscpy_pad(); use KSU-Next's strscpy+memset fallback.
           sed -i 's/KERNEL_VERSION(4, 14, 222)/KERNEL_VERSION(5, 2, 0)/g' drivers/kernelsu/compat/kernel_compat.h
+          # Backport path_umount() to fs/namespace.c (required by KSU-Next on 4.19)
+          # and guard the 3 missing Oppo vendor symbols flagged by ld.lld vmlinux.
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          ns = Path('fs/namespace.c')
+          txt = ns.read_text()
+          if 'int path_umount(' not in txt:
+              patch = '''
+          static int can_umount(const struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+                  return -EINVAL;
+              if (!may_mount())
+                  return -EPERM;
+              if (path->dentry != path->mnt->mnt_root)
+                  return -EINVAL;
+              if (!check_mnt(mnt))
+                  return -EINVAL;
+              if (mnt->mnt.mnt_flags & MNT_LOCKED)
+                  return -EINVAL;
+              if (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
+                  return -EPERM;
+              return 0;
+          }
+
+          int path_umount(struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              int ret;
+              ret = can_umount(path, flags);
+              if (!ret)
+                  ret = do_umount(mnt, flags);
+              dput(path->dentry);
+              mntput_no_expire(mnt);
+              return ret;
+          }
+          EXPORT_SYMBOL(path_umount);
+
+          int ksys_umount('''
+              assert 'int ksys_umount(' in txt, 'ksys_umount not found in fs/namespace.c'
+              ns.write_text(txt.replace('int ksys_umount(', patch, 1))
+              print('Patched path_umount() into fs/namespace.c')
+
+          fork_c = Path('kernel/fork.c')
+          ftxt = fork_c.read_text()
+          if 'update_user_tasklist(p);' in ftxt:
+              fork_c.write_text(ftxt.replace('update_user_tasklist(p);', '/* update_user_tasklist(p); */'))
+              print('Stubbed update_user_tasklist in kernel/fork.c')
+
+          vmscan_c = Path('mm/vmscan.c')
+          vtxt = vmscan_c.read_text()
+          if 'is_reclaim_should_cancel(sc->walk)' in vtxt:
+              vmscan_c.write_text(vtxt.replace('is_reclaim_should_cancel(sc->walk)', '0 /* is_reclaim_should_cancel */'))
+              print('Stubbed is_reclaim_should_cancel in mm/vmscan.c')
+
+          scp_c = Path('drivers/misc/mediatek/sensors-1.0/sensorHub/SCP_nanoHub/SCP_nanoHub.c')
+          stxt = scp_c.read_text()
+          if 'oppo_init_sensor_state(mSensorState);' in stxt:
+              scp_c.write_text(stxt.replace('oppo_init_sensor_state(mSensorState);', '/* oppo_init_sensor_state(mSensorState); */'))
+              print('Stubbed oppo_init_sensor_state in SCP_nanoHub.c')
+          PYEOF
           ls -la drivers/kernelsu
           grep -n "kernelsu" drivers/Makefile drivers/Kconfig || true
 
